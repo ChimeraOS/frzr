@@ -70,6 +70,7 @@ main() {
 
 	FRZR_CHECK_UPDATE=0
 	FRZR_STEAM_PROGRESS=0
+	FRZR_INSTALL_PROGRESS=0
 	FRZR_SOURCE=""
 	FRZR_PARAMS=""
 
@@ -81,6 +82,10 @@ main() {
 				;;
 			--steam-progress)
 				FRZR_STEAM_PROGRESS=1
+				shift
+				;;
+			--install-progress)
+				FRZR_INSTALL_PROGRESS=1
 				shift
 				;;
 			-*|--*)
@@ -228,7 +233,14 @@ main() {
 		whiptail --infobox "Extracting and installing system image (${NAME}). This may take some time." 10 50
 	fi
 
-	if [[ "${IMG_FILE##*.}" == "img" ]]; then
+	# with --install-progress, report install progress as whole percentages on stderr, one per line
+	if [ $FRZR_INSTALL_PROGRESS -eq 1 ] && command -v pv > /dev/null; then
+		if [[ "${IMG_FILE##*.}" == "img" ]]; then
+			pv -n -i 0.5 ${IMG_FILE} | btrfs receive --quiet ${DEPLOY_PATH}
+		else
+			pv -n -i 0.5 ${IMG_FILE} | tar xJOf - | btrfs receive --quiet ${DEPLOY_PATH}
+		fi
+	elif [[ "${IMG_FILE##*.}" == "img" ]]; then
 		btrfs receive --quiet ${DEPLOY_PATH} < ${IMG_FILE}
 	else
 		tar xfO ${IMG_FILE} | btrfs receive --quiet ${DEPLOY_PATH}
