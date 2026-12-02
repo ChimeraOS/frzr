@@ -6,7 +6,7 @@ if [ $EUID -ne 0 ]; then
 fi
 
 
-flock -E 255 -n /tmp/frzr.lock ${BASH_SOURCE%/*}/__frzr-deploy $@
+flock -E 255 -n /tmp/frzr.lock "${BASH_SOURCE%/*}/__frzr-deploy" "$@"
 RESULT=$?
 
 if [ $RESULT == 255 ]; then

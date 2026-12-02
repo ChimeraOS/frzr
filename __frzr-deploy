@@ -72,7 +72,6 @@ main() {
 	FRZR_STEAM_PROGRESS=0
 	FRZR_INSTALL_PROGRESS=0
 	FRZR_SOURCE=""
-	FRZR_PARAMS=""
 
 	while (( "$#" )); do
 		case $1 in
@@ -92,8 +91,10 @@ main() {
 				echo "Unknown argument $1"
 				exit 1
 				;;
-			*) # preserve positional arguments
-				FRZR_PARAMS="${FRZR_PARAMS}$1 " # Use trailing space for the match below
+			*) # keep only the first positional argument as source
+				if [ -z "$FRZR_SOURCE" ]; then
+					FRZR_SOURCE="$1"
+				fi
 				shift
 				;;
 		esac
@@ -103,9 +104,6 @@ main() {
 		echo "Legacy BIOS installs are not supported. Aborting."
 		exit 1
 	fi
-
-	# keep only the first param as source
-	FRZR_SOURCE="${FRZR_PARAMS%% *}"
 
 	MOUNT_PATH=/frzr_root
 
@@ -164,15 +162,15 @@ main() {
 		SUBVOL="${DEPLOY_PATH}/${NAME}"
 		IMG_FILE="/root/tmp_source/${FILE_NAME}"
 	elif [[ "$FRZR_SOURCE" == *".img.tar.xz" ]]; then
-		FILE_NAME=$(basename ${FRZR_SOURCE})
+		FILE_NAME=$(basename "${FRZR_SOURCE}")
 		NAME=$(echo "${FILE_NAME}" | cut -f 1 -d '.')
 		SUBVOL="${DEPLOY_PATH}/${NAME}"
-		IMG_FILE=${FRZR_SOURCE}
+		IMG_FILE="${FRZR_SOURCE}"
 	elif [[ "$FRZR_SOURCE" == *".img" ]]; then
-		FILE_NAME=$(basename ${FRZR_SOURCE})
+		FILE_NAME=$(basename "${FRZR_SOURCE}")
 		NAME=$(echo "${FILE_NAME}" | cut -f 1 -d '.')
 		SUBVOL="${DEPLOY_PATH}/${NAME}"
-		IMG_FILE=${FRZR_SOURCE}
+		IMG_FILE="${FRZR_SOURCE}"
 	else
 		# if no repo specified, default to ghcr.io
 		count=$(echo "${SOURCE}" | grep -o '/' | wc -l)
@@ -236,14 +234,14 @@ main() {
 	# with --install-progress, report install progress as whole percentages on stderr, one per line
 	if [ $FRZR_INSTALL_PROGRESS -eq 1 ] && command -v pv > /dev/null; then
 		if [[ "${IMG_FILE##*.}" == "img" ]]; then
-			pv -n -i 0.5 ${IMG_FILE} | btrfs receive --quiet ${DEPLOY_PATH}
+			pv -n -i 0.5 "${IMG_FILE}" | btrfs receive --quiet ${DEPLOY_PATH}
 		else
-			pv -n -i 0.5 ${IMG_FILE} | tar xJOf - | btrfs receive --quiet ${DEPLOY_PATH}
+			pv -n -i 0.5 "${IMG_FILE}" | tar xJOf - | btrfs receive --quiet ${DEPLOY_PATH}
 		fi
 	elif [[ "${IMG_FILE##*.}" == "img" ]]; then
-		btrfs receive --quiet ${DEPLOY_PATH} < ${IMG_FILE}
+		btrfs receive --quiet ${DEPLOY_PATH} < "${IMG_FILE}"
 	else
-		tar xfO ${IMG_FILE} | btrfs receive --quiet ${DEPLOY_PATH}
+		tar xfO "${IMG_FILE}" | btrfs receive --quiet ${DEPLOY_PATH}
 	fi
 
 	mkdir -p ${MOUNT_PATH}/boot/${NAME}
