@@ -43,14 +43,28 @@ get_next_boot_deployment() {
 clean_progress() {
 	local scale=$1
 	local postfix=$2
-	local last_value=$scale
+	local offset=${3:-0}
+	local last_value=$(( ${offset}+${scale} ))
 	while IFS= read -r line; do
-		value=$(( ${line}*${scale}/100 ))
+		value=$(( ${offset}+${line}*${scale}/100 ))
 		if [ "$last_value" != "$value" ]; then
 			echo ${value}${postfix}
 			last_value=$value
 		fi
 	done
+}
+
+# read an image file, reporting progress as whole percentages on stderr; with a scale and offset,
+# as Steam progress on fd 3 instead
+read_image() {
+	local file=$1
+	local scale=$2
+	local offset=$3
+	if [ -z "${scale}" ]; then
+		pv -n -i 0.5 "${file}"
+	else
+		pv -n -i 0.5 "${file}" 2> >(clean_progress ${scale} % ${offset} >&3)
+	fi
 }
 
 json() {
@@ -231,12 +245,19 @@ main() {
 		whiptail --infobox "Extracting and installing system image (${NAME}). This may take some time." 10 50
 	fi
 
-	# with --install-progress, report install progress as whole percentages on stderr, one per line
-	if [ $FRZR_INSTALL_PROGRESS -eq 1 ] && command -v pv > /dev/null; then
+	# with --install-progress, report install progress as whole percentages on stderr;
+	# for Steam continue the download progress on stdout, from 91% to 100%
+	STEAM_INSTALL_PROGRESS=""
+	if [ $FRZR_STEAM_PROGRESS -eq 1 ]; then
+		STEAM_INSTALL_PROGRESS="9 91"
+	fi
+
+	if { [ $FRZR_INSTALL_PROGRESS -eq 1 ] || [ $FRZR_STEAM_PROGRESS -eq 1 ]; } && command -v pv > /dev/null; then
+		# fd 3 is stdout, as stdout inside the pipeline is the image data
 		if [[ "${IMG_FILE##*.}" == "img" ]]; then
-			pv -n -i 0.5 "${IMG_FILE}" | btrfs receive --quiet ${DEPLOY_PATH}
+			{ read_image "${IMG_FILE}" ${STEAM_INSTALL_PROGRESS} | btrfs receive --quiet ${DEPLOY_PATH} ; } 3>&1
 		else
-			pv -n -i 0.5 "${IMG_FILE}" | tar xJOf - | btrfs receive --quiet ${DEPLOY_PATH}
+			{ read_image "${IMG_FILE}" ${STEAM_INSTALL_PROGRESS} | tar xJOf - | btrfs receive --quiet ${DEPLOY_PATH} ; } 3>&1
 		fi
 	elif [[ "${IMG_FILE##*.}" == "img" ]]; then
 		btrfs receive --quiet ${DEPLOY_PATH} < "${IMG_FILE}"
