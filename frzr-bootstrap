@@ -18,11 +18,11 @@ usage() {
 	echo
 	echo "  --repair         Repair an existing installation, keeping user data"
 	echo "  --clean          Erase the disk even if it holds an existing installation"
-	echo "  --efi-size MIB   Size of the EFI system partition (default: 512)"
+	echo "  --efi-size MIB   Size of the EFI system partition (default: 1024)"
 }
 
 MODE=""
-EFI_SIZE=512
+EFI_SIZE=1024
 USERNAME=user
 DISK=""
 POSITIONAL=()
