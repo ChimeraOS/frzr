@@ -9,18 +9,92 @@ fi
 
 MOUNT_PATH=/tmp/frzr_root
 
-device_list=()
-device_output=`lsblk --list -n -o name,model,size,type | grep disk | tr -s ' ' '\t'`
+usage() {
+	echo "Usage: $(basename $0) [--repair | --clean] [--efi-size MIB] [USERNAME [DISK]]"
+	echo
+	echo "Prepares DISK for frzr-deploy. Without a DISK, asks which disk to use."
+	echo "With a DISK, nothing is asked: an existing installation on it is repaired"
+	echo "with --repair, and otherwise erased along with everything else on the disk."
+	echo
+	echo "  --repair         Repair an existing installation, keeping user data"
+	echo "  --clean          Erase the disk even if it holds an existing installation"
+	echo "  --efi-size MIB   Size of the EFI system partition (default: 512)"
+}
 
-while read -r line; do
-	name=/dev/`echo "$line" | cut -f 1`
-	model=`echo "$line" | cut -f 2`
-	size=`echo "$line" | cut -f 3`
-	device_list+=($name)
-	device_list+=("$model ($size)")
-done <<< "$device_output"
+MODE=""
+EFI_SIZE=512
+USERNAME=user
+DISK=""
+POSITIONAL=()
 
-DISK=$(whiptail --nocancel --menu "Choose a disk to install to:" 20 50 5 "${device_list[@]}" 3>&1 1>&2 2>&3)
+while (( "$#" )); do
+	case $1 in
+		--repair)
+			MODE=repair
+			shift
+			;;
+		--clean)
+			MODE=clean
+			shift
+			;;
+		--efi-size)
+			EFI_SIZE=$2
+			shift 2
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		-*)
+			echo "Unknown argument $1"
+			usage
+			exit 1
+			;;
+		*)
+			POSITIONAL+=("$1")
+			shift
+			;;
+	esac
+done
+
+if [ -n "${POSITIONAL[0]}" ]; then
+	USERNAME=${POSITIONAL[0]}
+fi
+
+if [ -n "${POSITIONAL[1]}" ]; then
+	DISK=${POSITIONAL[1]}
+fi
+
+if ! [[ "${EFI_SIZE}" =~ ^[0-9]+$ ]]; then
+	echo "Invalid EFI partition size: ${EFI_SIZE}"
+	exit 1
+fi
+
+# a disk given on the command line was chosen and confirmed by the caller, so nothing is asked
+INTERACTIVE=true
+if [ -n "${DISK}" ]; then
+	INTERACTIVE=false
+fi
+
+if [ "${INTERACTIVE}" == true ]; then
+	device_list=()
+	device_output=`lsblk --list -n -o name,model,size,type | grep disk | tr -s ' ' '\t'`
+
+	while read -r line; do
+		name=/dev/`echo "$line" | cut -f 1`
+		model=`echo "$line" | cut -f 2`
+		size=`echo "$line" | cut -f 3`
+		device_list+=($name)
+		device_list+=("$model ($size)")
+	done <<< "$device_output"
+
+	DISK=$(whiptail --nocancel --menu "Choose a disk to install to:" 20 50 5 "${device_list[@]}" 3>&1 1>&2 2>&3)
+fi
+
+if [ ! -b "${DISK}" ]; then
+	echo "${DISK} is not a block device"
+	exit 1
+fi
 
 # Checking for existing installation
 
@@ -29,11 +103,16 @@ REPAIR=false
 if (lsblk -o label ${DISK} | grep -q frzr_efi); then
     echo "Existing installation found"
 
-    if (whiptail --yesno --yes-button "Repair" --no-button "Clean" "WARNING: $DISK appears to already have a system installed. Would you like to repair it or do a clean install?\n\nNOTE: A clean install will delete everything on the disk, but a repair install will preserve your user data." 13 70); then
-        echo "User chose to do a repair install"
+    if [ "${MODE}" == "repair" ]; then
         REPAIR=true
+    elif [ -z "${MODE}" ] && [ "${INTERACTIVE}" == true ] && (whiptail --yesno --yes-button "Repair" --no-button "Clean" "WARNING: $DISK appears to already have a system installed. Would you like to repair it or do a clean install?\n\nNOTE: A clean install will delete everything on the disk, but a repair install will preserve your user data." 13 70); then
+        REPAIR=true
+    fi
+
+    if [ "${REPAIR}" == true ]; then
+        echo "Doing a repair install"
     else
-        echo "User chose to do a clean install"
+        echo "Doing a clean install"
     fi
 else
     echo "Existing installation not found"
@@ -65,15 +144,9 @@ fi
 
 ########## Doing a fresh install
 
-if ! (whiptail --yesno "WARNING: $DISK will now be formatted. All data on the disk will be lost. Do you wish to proceed?" 10 50); then
+if [ "${INTERACTIVE}" == true ] && ! (whiptail --yesno "WARNING: $DISK will now be formatted. All data on the disk will be lost. Do you wish to proceed?" 10 50); then
 	echo "installation aborted"
 	exit 1
-fi
-
-USERNAME=user
-
-if [ ! -z $1 ]; then
-	USERNAME=$1
 fi
 
 mkdir -p ${MOUNT_PATH}
@@ -81,9 +154,9 @@ mkdir -p ${MOUNT_PATH}
 # create partition table and create and mount the btrfs filesystem
 parted --script ${DISK} \
 	mklabel gpt \
-	mkpart primary fat32 1MiB 512MiB \
+	mkpart primary fat32 1MiB ${EFI_SIZE}MiB \
 	set 1 esp on \
-	mkpart primary 512MiB 100%
+	mkpart primary ${EFI_SIZE}MiB 100%
 
 PART1=$(fdisk -o Device --list ${DISK} | grep "^${DISK}.*1$")
 PART2=$(fdisk -o Device --list ${DISK} | grep "^${DISK}.*2$")
