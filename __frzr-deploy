@@ -54,17 +54,38 @@ clean_progress() {
 	done
 }
 
-# read an image file, reporting progress as whole percentages on stderr; with a scale and offset,
-# as Steam progress on fd 3 instead
+# pv's progress, as whole percentages on stderr; with a scale and offset (the first two arguments,
+# empty for none), as Steam progress on fd 3 instead
+progress() {
+	local scale=$1
+	local offset=$2
+	shift 2
+	if [ -z "${scale}" ]; then
+		pv -n -i 0.5 "$@"
+	else
+		pv -n -i 0.5 "$@" 2> >(clean_progress ${scale} % ${offset} >&3)
+	fi
+}
+
+# write an image file's data, decompressed, with progress as for progress().
+# Progress counts the decompressed data, which goes on to be installed through pipes holding little,
+# so it reaches 100% when the image is installed. The compressed file would be read well ahead of
+# that, as xz reads ahead on each thread it decompresses with.
 read_image() {
 	local file=$1
 	local scale=$2
 	local offset=$3
-	if [ -z "${scale}" ]; then
-		pv -n -i 0.5 "${file}"
-	else
-		pv -n -i 0.5 "${file}" 2> >(clean_progress ${scale} % ${offset} >&3)
+	if [[ "${file##*.}" == "img" ]]; then
+		progress "${scale}" "${offset}" "${file}"
+		return
 	fi
+	# the uncompressed size, from the index at the end of the file
+	local size=$(xz --robot --list "${file}" 2> /dev/null | awk '$1 == "totals" { print $5 }')
+	if [ -z "${size}" ]; then
+		progress "${scale}" "${offset}" "${file}" | xz -dc
+		return
+	fi
+	xz -dc "${file}" | progress "${scale}" "${offset}" -s "${size}"
 }
 
 json() {
@@ -257,7 +278,7 @@ main() {
 		if [[ "${IMG_FILE##*.}" == "img" ]]; then
 			{ read_image "${IMG_FILE}" ${STEAM_INSTALL_PROGRESS} | btrfs receive --quiet ${DEPLOY_PATH} ; } 3>&1
 		else
-			{ read_image "${IMG_FILE}" ${STEAM_INSTALL_PROGRESS} | tar xJOf - | btrfs receive --quiet ${DEPLOY_PATH} ; } 3>&1
+			{ read_image "${IMG_FILE}" ${STEAM_INSTALL_PROGRESS} | tar xOf - | btrfs receive --quiet ${DEPLOY_PATH} ; } 3>&1
 		fi
 	elif [[ "${IMG_FILE##*.}" == "img" ]]; then
 		btrfs receive --quiet ${DEPLOY_PATH} < "${IMG_FILE}"
